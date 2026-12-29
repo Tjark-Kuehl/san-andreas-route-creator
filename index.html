@@ -46,15 +46,11 @@ function text(rs){return rs.map(r=>r.name+(r.roads?" road: ":" straight: ")+r.pt
 // ---- names (route_names.py): the street of every piece of road, the game's district where there is none
 const N=D.nodes.length,edge=new Map(),nodeSt=new Map();(D.streets||[]).forEach(([n,cs])=>cs.forEach(c=>c.forEach((a,i)=>{if(!nodeSt.has(a))nodeSt.set(a,n);if(i){const b=c[i-1];for(const k of[a*N+b,b*N+a])if(!edge.has(k))edge.set(k,n)}})));
 function zone(x,y){let b="",s=1e18;for(const[n,x0,y0,x1,y1]of D.zones||[]){const a=(x1-x0)*(y1-y0);if(a<s&&x>=x0&&x<=x1&&y>=y0&&y<=y1){s=a;b=n}}return b||"San Andreas"}
-// b = build(r). One street has 60 % of the way: its name; else the two longest, in driving order. Districts count only when streets cover less than 30 %.
-function autoName(b){const l=b.line;if(!l.length)return"New_route";const st=new Map(),zo=new Map(),add=(m,n,d)=>m.set(n,(m.get(n)||0)+d);let all=0,on=0;
- const piece=(s,p,q)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);all+=d;if(s){on+=d;add(st,s,d)}else add(zo,zone((p[0]+q[0])/2,(p[1]+q[1])/2),d)};
- for(let i=1;i<l.length;i++){if(b.ids.length){piece(edge.get(b.ids[i]*N+b.ids[i-1]),l[i-1],l[i]);continue}
-  const n=Math.max(1,Math.ceil(Math.hypot(l[i][0]-l[i-1][0],l[i][1]-l[i-1][1])/25)),at=t=>[0,1].map(k=>l[i-1][k]+(l[i][k]-l[i-1][k])*t);
-  for(let k=0;k<n;k++){const m=at((k+.5)/n),v=nearest(...m);piece(Math.hypot(D.nodes[v][0]-m[0],D.nodes[v][1]-m[1])<25?nodeSt.get(v):"",at(k/n),at((k+1)/n))}}
- if(!all)return id(nodeSt.get(b.ids[0])||zone(...l[0]));
- const m=on>=.3*all?st:new Map([...st,...zo].map(([n])=>[n,(st.get(n)||0)+(zo.get(n)||0)])),t=[...m].sort((a,b)=>b[1]-a[1]),sum=t.reduce((s,a)=>s+a[1],0);
- if(t.length<2||t[0][1]>=.6*sum)return id(t[0][0]);const two=[t[0][0],t[1][0]];return[...m.keys()].filter(n=>two.includes(n)).map(id).join("_to_")}
+// b = build(r). The street at the first point "to" the street at the last one (Tjark, 29 Dec 2026), whatever lies between; both the same: just that one.
+// On a crossing it is the street the route leaves or arrives on. No street there: the district.
+function autoName(b){const l=b.line,n=l.length;if(!n)return"New_route";
+ const place=(i,j)=>{const p=l[i],v=b.ids.length?b.ids[i]:nearest(...p),near=Math.hypot(D.nodes[v][0]-p[0],D.nodes[v][1]-p[1])<25;return id((b.ids.length&&n>1&&edge.get(v*N+b.ids[j]))||(near&&nodeSt.get(v))||zone(...p))};
+ const s=place(0,1),e=place(n-1,n-2);return s===e?s:s+"_to_"+e}
 const id=n=>n.replace(/[^\w ]/g,"").trim().replace(/\s+/g,"_"),show=n=>n.replace(/_/g," ");
 function rename(rs,bs){rs.forEach((r,i)=>{if(!r.auto)return;const n=autoName(bs[i]);let k=n,j=1;while(rs.some((o,x)=>x!==i&&o.name===k&&(!o.auto||x<i)))k=n+"_"+ ++j;r.name=k})}
 const color=i=>"hsl("+i*67%360+" 90% 65%)";
