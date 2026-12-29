@@ -1,7 +1,10 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><title>San Andreas route creator</title>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#16181c;color:#e8e8e8;display:flex;height:100vh;overflow:hidden}
-#c{flex:1;min-width:0;display:block;cursor:grab;touch-action:none}
+#m{flex:1;min-width:0;position:relative}#c{position:absolute;width:100%;height:100%;cursor:grab;touch-action:none}
+#keys{position:absolute;right:16px;bottom:16px;max-width:calc(100% - 32px);box-sizing:border-box;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px 20px;padding:7px 12px;background:rgba(0,0,0,.72);color:#fff;font-size:15px;pointer-events:none}
+#keys>span{display:flex;align-items:center;gap:7px;white-space:nowrap}#keys .off{opacity:.4}#keys svg{height:36px;display:block}
+kbd{box-sizing:border-box;min-width:26px;height:26px;padding:0 7px;display:inline-flex;align-items:center;justify-content:center;background:#f0f0f0;border:1px solid #7c7c7c;border-radius:3px;color:#000;font:600 13px system-ui,sans-serif}
 aside{width:310px;padding:12px;overflow:auto;box-sizing:border-box;display:flex;flex-direction:column;gap:10px}
 .r{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:1px solid #3a3e46;border-radius:5px;background:#22252b;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .r[aria-pressed=true]{border-color:#fff;background:#343944}
@@ -9,11 +12,10 @@ aside{width:310px;padding:12px;overflow:auto;box-sizing:border-box;display:flex;
 button{padding:6px 10px;border:1px solid #4a4f59;border-radius:5px;background:#2b2f37;color:inherit;font:inherit;cursor:pointer}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #6fb3ff}
 .b{display:flex;flex-wrap:wrap;gap:6px}textarea{flex:1;min-height:130px;background:#0f1013;color:#cfe3cf;border:1px solid #3a3e46;border-radius:5px;font:12px monospace;padding:6px}
-h1{font-size:17px;margin:0}p,ul{margin:0;color:#c6cad2}ul{padding-left:18px;line-height:1.5}
+h1{font-size:17px;margin:0}p{margin:0;color:#c6cad2}
 </style>
-<canvas id="c"></canvas>
+<div id="m"><canvas id="c"></canvas><div id="keys"></div></div>
 <aside><h1 id="title">Benchmark routes</h1>
-<ul><li>Pick a route here or click its line.</li><li>Drag a numbered point to move it.</li><li>Click the selected line: new point there.</li><li>Click the map: new point at the end.</li><li>Right-click a point: delete it.</li><li>Drag the map to move, mouse wheel to zoom.</li></ul>
 <div id="list"></div>
 <div class="b"><button id="new">New route</button><button id="ren">Rename</button><button id="del">Delete route</button><button id="rev">Turn around</button><button id="undo">Undo</button><button id="reset">Reset all</button></div>
 <label><input type="checkbox" id="roads"> This route follows the roads</label>
@@ -24,6 +26,7 @@ h1{font-size:17px;margin:0}p,ul{margin:0;color:#c6cad2}ul{padding-left:18px;line
 <script src="data.js"></script>
 <script>
 const D=ROUTE_DATA;
+D.nodes.forEach(n=>n[3]=n[3].map(j=>[j,Math.hypot(n[0]-D.nodes[j][0],n[1]-D.nodes[j][1])])); // neighbours -> [neighbour, metres]
 // ---- ways along the roads, same rule as bench_route.py: nearest node to each point, shortest way between them
 function nearest(x,y,h){let b=-1,d=1e18;D.nodes.forEach((n,i)=>{const e=(n[0]-x)**2+(n[1]-y)**2+(h===undefined?0:25*(n[2]-h)**2);if(e<d){d=e;b=i}});return b}
 function way(s,t){if(s===t)return[s];const dist=new Map([[s,0]]),prev=new Map(),h=[[0,s]];
@@ -56,6 +59,15 @@ const $=i=>document.getElementById(i),c=$("c"),g=c.getContext("2d"),orig=JSON.st
 
 let R=JSON.parse(orig);try{const s=localStorage.getItem(KEY);if(s)R=JSON.parse(s)}catch(e){}
 let sel=0,B=[],undo=[],z=.3,ox=0,oy=0,drag=null;const map=new Image();
+// The map: one picture (D.tiles 0), or tiles/<level>/<column>_<row>.webp of 512 px, each level half as sharp as the one before (route_editor.py --site).
+// Only what is on screen is loaded, at the level that fits the zoom (and the whole coarsest level after the first view); until a tile is there the coarser ones show through.
+const tiles=new Map();let wait=0;
+function tile(l,x,y){const k=l+"/"+x+"_"+y;let t=tiles.get(k);if(!t){t=new Image();tiles.set(k,t);t.onload=()=>{t.ok=true;if(!wait)wait=requestAnimationFrame(()=>{wait=0;draw()})};t.onerror=()=>tiles.delete(k);t.src="tiles/"+k+".webp"}return t}
+function drawMap(){if(!D.tiles){if(map.complete)g.drawImage(map,ox,oy,map.width*z,map.height*z);return}
+ const best=Math.max(0,Math.min(D.tiles-1,Math.floor(Math.log2(1/z)+.3)));
+ for(let l=D.tiles-1;l>=best;l--){const n=Math.ceil(D.cols/2**l),s=512*2**l*z,a=v=>Math.max(0,Math.floor(v/s)),b=v=>Math.min(n-1,Math.floor(v/s));
+  for(let y=a(-oy);y<=b(c.height-oy);y++)for(let x=a(-ox);x<=b(c.width-ox);x++){if(l!==best&&l!==D.tiles-1){const t=tiles.get(l+"/"+x+"_"+y);if(!t?.ok)continue}
+   const t=tile(l,x,y);if(t.ok){const u=Math.round(ox+x*s),v=Math.round(oy+y*s);g.drawImage(t,u,v,Math.round(ox+(x+1)*s)-u,Math.round(oy+(y+1)*s)-v)}}}}
 const sx=x=>(x-D.x0)/D.mpp*z+ox,sy=y=>(D.y0-y)/D.mpp*z+oy,wx=a=>(a-ox)/z*D.mpp+D.x0,wy=b=>D.y0-(b-oy)/z*D.mpp;
 function fit(pts,pad){const x=pts.map(p=>p[0]),y=pts.map(p=>p[1]),a=Math.min(...x),b=Math.max(...x),d=Math.min(...y),e=Math.max(...y);
  z=Math.min(c.width/((b-a+pad)/D.mpp),c.height/((e-d+pad)/D.mpp),3);ox=c.width/2-((a+b)/2-D.x0)/D.mpp*z;oy=c.height/2-(D.y0-(d+e)/2)/D.mpp*z}
@@ -64,8 +76,8 @@ function mark(){undo.push(JSON.stringify(R));if(undo.length>100)undo.shift()}
 function side(){const L=$("list");L.textContent="";R.forEach((r,i)=>{const b=document.createElement("button");b.className="r";b.setAttribute("aria-pressed",i===sel);
  const d=document.createElement("i");d.style.background=r.color;const m=len(B[i].line),s=document.createElement("span");s.textContent=B[i].bad?"no road!":Math.round(m)+" m, "+Math.round(m/D.speed)+" s"+(r.proposed?", proposal":"");
  b.append(d,r.name,s);b.onclick=()=>{sel=i;if(B[i].line.length)fit(B[i].line,200);side();draw()};L.append(b)});
- $("roads").checked=!!R[sel]?.roads;$("out").value=text(R)}
-function draw(){g.setTransform(1,0,0,1,0,0);g.fillStyle="#101216";g.fillRect(0,0,c.width,c.height);if(map.complete)g.drawImage(map,ox,oy,map.width*z,map.height*z);
+ $("roads").checked=!!R[sel]?.roads;$("out").value=text(R);hints(...over)}
+function draw(){g.setTransform(1,0,0,1,0,0);g.fillStyle="#101216";g.fillRect(0,0,c.width,c.height);drawMap();
  if($("net").checked){g.strokeStyle="rgba(255,255,255,.45)";g.lineWidth=1;g.beginPath();D.nodes.forEach((n,i)=>n[3].forEach(([j])=>{if(j>i){g.moveTo(sx(n[0]),sy(n[1]));g.lineTo(sx(D.nodes[j][0]),sy(D.nodes[j][1]))}}));g.stroke()}
  R.map((r,i)=>i).sort((a,b)=>(a===sel)-(b===sel)).forEach(i=>{const l=B[i].line,on=i===sel;if(!l.length)return;
   for(const[w,col]of[[on?10:6,"#000"],[on?6:3,R[i].color]]){g.beginPath();l.forEach((p,k)=>k?g.lineTo(sx(p[0]),sy(p[1])):g.moveTo(sx(p[0]),sy(p[1])));g.strokeStyle=col;g.lineWidth=w;g.lineJoin="round";g.stroke()}
@@ -75,6 +87,17 @@ function draw(){g.setTransform(1,0,0,1,0,0);g.fillStyle="#101216";g.fillRect(0,0
 const at=e=>{const b=c.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]};
 const hitP=(a,b)=>R[sel]?R[sel].pts.findIndex(p=>Math.hypot(sx(p[0])-a,sy(p[1])-b)<13):-1;
 function hitL(i,a,b){const l=B[i].line;for(let k=1;k<l.length;k++){const x=sx(l[k-1][0]),y=sy(l[k-1][1]),u=sx(l[k][0])-x,v=sy(l[k][1])-y,t=Math.max(0,Math.min(1,((a-x)*u+(b-y)*v)/(u*u+v*v||1)));if(Math.hypot(x+t*u-a,y+t*v-b)<8)return B[i].seg[k]}return-1}
+// The controls bottom right, as in the game's menus: our own icons (key_caps.inc), never GTA V's. The words follow what the pointer is over.
+const mouse=(k,arrows)=>{const x=arrows?37:27,p=(d)=>'<path fill="#fff" d="'+d+'"/>';return'<svg viewBox="0 0 '+(k==="wheel"?82:arrows?120:100)+' 100" aria-hidden="true"><rect x="'+x+'" y="13" width="46" height="74" rx="17" fill="#f0f0f0" stroke="#7c7c7c" stroke-width="3"/>'
+ +(k==="left"?'<path d="M'+(x+23)+' 14V44H'+(x+1)+'V30a16 16 0 0 1 16-16z" fill="#1b6fd0"/>':k==="right"?'<path d="M'+(x+23)+' 14V44H'+(x+45)+'V30a16 16 0 0 0-16-16z" fill="#1b6fd0"/>':'')
+ +'<path d="M'+x+' 45h46M'+(x+23)+' 13v32" stroke="#222" stroke-width="4"/>'+(k==="wheel"?'<rect x="'+(x+16)+'" y="19" width="14" height="24" rx="7" fill="#1b6fd0" stroke="#222" stroke-width="3"/>'+p("M"+(x-22)+" 40l10-14 10 14z")+p("M"+(x-22)+" 60l10 14 10-14z"):"")
+ +(arrows?p("M24 36L6 50l18 14z")+p("M96 36l18 14-18 14z"):"")+"</svg>"};
+const HINTS=[["add",mouse("left")],["move",mouse("left",true)],["del",mouse("right")],["zoom",mouse("wheel")],["undo","<kbd>Ctrl</kbd><kbd>Z</kbd>"]].map(([id,icon])=>{const s=document.createElement("span"),t=document.createElement("span");s.innerHTML=icon;s.prepend(t);$("keys").append(s);return{id,s,t}});
+function hints(a,b){const p=a===undefined?-1:hitP(a,b),own=p<0&&a!==undefined&&R[sel]&&hitL(sel,a,b)>=0,other=p<0&&!own&&a!==undefined&&R.some((r,i)=>i!==sel&&hitL(i,a,b)>=0);
+ const w={add:[own?"Insert point":other?"Select route":"Add point",p<0&&(other||!!R[sel])],move:[p>=0?"Move point":"Move map",true],del:["Delete point",p>=0],zoom:["Zoom",true],undo:["Undo",undo.length>0]};
+ HINTS.forEach(h=>{const[t,on]=w[h.id];if(h.t.textContent!==t)h.t.textContent=t;h.s.className=on?"":"off"})}
+let over=[];c.addEventListener("pointermove",e=>{over=at(e);if(!drag)hints(...over)});c.onpointerleave=()=>{over=[];if(!drag)hints()};
+addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==="z"&&e.target!==$("out")){e.preventDefault();if(!drag)$("undo").click()}});
 c.onpointerdown=e=>{if(e.button)return;const[a,b]=at(e);c.setPointerCapture(e.pointerId);const p=hitP(a,b);drag={a,b,p,ox,oy,moved:false};if(p>=0)mark()};
 c.onpointermove=e=>{const[a,b]=at(e);if(!drag)return;if(!drag.moved&&Math.hypot(a-drag.a,b-drag.b)<4)return;drag.moved=true;
  if(drag.p>=0){R[sel].pts[drag.p]=[wx(a),wy(b)];B[sel]=build(R[sel]);draw()}else{ox=drag.ox+a-drag.a;oy=drag.oy+b-drag.b;draw()}};
@@ -101,5 +124,5 @@ $("savetxt").onclick=()=>save("routes.txt",text(R)+"\n");
 $("savexyz").onclick=()=>{try{if(!R[sel]?.pts.length)throw Error("Pick a route with points first");save(R[sel].name+".txt",xyz(R[sel]))}catch(e){say(e.message)}};
 if(D.tool){document.title=$("title").textContent="San Andreas route creator";$("hint").textContent="All routes as text (edit it and press Load, or copy it):"}
 function size(){const b=c.getBoundingClientRect();c.width=b.width;c.height=b.height;draw()}
-addEventListener("resize",size);B=R.map(build);size();fit(B.flatMap(b=>b.line),300);map.onload=draw;map.src="map.jpg";changed(false)}
+addEventListener("resize",size);B=R.map(build);size();fit(B.flatMap(b=>b.line),300);if(!D.tiles){map.onload=draw;map.src="MAPJPG"}else addEventListener("load",()=>{const l=D.tiles-1,n=Math.ceil(D.cols/2**l);for(let i=0;i<n*n;i++)tile(l,i%n,i/n|0)});changed(false)}
 </script></html>
