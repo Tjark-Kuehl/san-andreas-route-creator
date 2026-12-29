@@ -1,6 +1,9 @@
+[![San Andreas route creator](header.jpg)](https://tjark-kuehl.github.io/san-andreas-route-creator/)
+
 # San Andreas route creator
 
 Draw routes on the map of San Andreas. They follow the game's own road network or run in straight lines.
+**[Open the route creator](https://tjark-kuehl.github.io/san-andreas-route-creator/)**
 
 - Click the map to add points, drag a point to move it, right-click a point to delete it.
 - **Save all routes** writes them as text, **Open file** loads them again.
