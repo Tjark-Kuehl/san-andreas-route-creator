@@ -8,6 +8,10 @@ Draw routes on the map of San Andreas. They follow the game's own road network o
 
 Everything runs in the browser. Your routes stay on your computer.
 
+New routes are named after the streets they follow. The street names in `streets.js` come from the
+[OwlGaming MTA server](https://github.com/OwlGamingCommunity/MTA) (GPL-2.0, see `LICENSE-streets.txt`) and are fan-made; where there is
+no street name, the game's own district name is used.
+
 To publish: Settings > Pages > Deploy from a branch > `main`, folder `/ (root)`.
 
 Fan-made, not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.
