@@ -13,15 +13,29 @@ button{padding:6px 10px;border:1px solid #4a4f59;border-radius:5px;background:#2
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #6fb3ff}
 .b{display:flex;flex-wrap:wrap;gap:6px}textarea{flex:1;min-height:130px;background:#0f1013;color:#cfe3cf;border:1px solid #3a3e46;border-radius:5px;font:12px monospace;padding:6px}
 h1{font-size:17px;margin:0}p{margin:0;color:#c6cad2}a{color:#8ec5ff}#credit{font-size:12px}
+#pointTools{display:grid;gap:7px;padding:10px;background:#22252b;border-radius:6px}
+#pointTools[hidden]{display:none}
+#pointTools input,#pointTools select{background:#12151a;color:inherit;padding:5px;border:1px solid #525864;border-radius:4px;max-width:155px}
+#pointTools label{display:flex;justify-content:space-between;align-items:center}
+#issues{color:#ffcb86;white-space:pre-line}
+#savejson{border-color:#78baff}
 </style>
 <div id="m"><canvas id="c"></canvas><div id="keys"></div></div>
 <aside><h1 id="title">Benchmark routes</h1>
 <div id="list"></div>
-<div class="b"><button id="new">New route</button><button id="ren">Rename</button><button id="del">Delete route</button><button id="rev">Turn around</button><button id="undo">Undo</button><button id="reset">Reset all</button></div>
+<div class="b"><button id="new">New route</button><button id="ren">Rename</button><button id="del">Delete route</button><button id="duplicate">Duplicate</button><button id="rev">Turn around</button><button id="undo">Undo</button><button id="reset">Reset all</button></div>
 <label><input type="checkbox" id="roads"> This route follows the roads</label>
 <label><input type="checkbox" id="auto"> Name it after its streets</label>
 <label><input type="checkbox" id="net"> Show the road network</label>
-<div class="b"><button id="open">Open file</button><button id="savetxt">Save all routes</button><button id="savexyz">Save selected as x y z</button></div><input type="file" id="file" accept=".txt" multiple hidden>
+<label><input id="snap" type="checkbox"> Snap new or moved points to roads</label>
+<div id="pointTools" hidden>
+<label>Waypoint <select id="point"></select></label>
+<label>Height (Z) <input id="height" type="number" step="any" placeholder="Automatic"></label>
+<label>Nearby road <select id="level"></select></label>
+<button id="applyLevel">Snap point to road</button>
+</div>
+<p id="issues" role="status"></p>
+<div class="b"><button id="savejson">Save all as JSON</button><button id="open">Open file</button><button id="savetxt">Save all routes</button><button id="savexyz">Save selected as x y z</button></div><input type="file" id="file" accept=".txt,.json" multiple hidden>
 <p id="hint">When it is right, copy this and paste it into the chat:</p>
 <textarea id="out" aria-labelledby="hint" spellcheck="false"></textarea><div class="b"><button id="copy">Copy</button><button id="load">Load this text</button></div><p id="msg" role="status"></p><p id="credit" hidden>Street names: <a href="https://github.com/OwlGamingCommunity/MTA">OwlGaming</a>, GPL-2.0. District names: the game.</p></aside>
 <script src="data.js"></script>
@@ -40,7 +54,7 @@ function way(s,t){if(s===t)return[s];const dist=new Map([[s,0]]),prev=new Map(),
 function build(r){const line=[],seg=[],ids=[];let bad=false;if(!r.pts.length)return{line,seg,bad,ids};
  if(!r.roads){r.pts.forEach((p,i)=>{line.push(p);seg.push(Math.max(0,i-1))});return{line,seg,bad,ids}}
  const ns=r.pts.map(p=>nearest(...p));line.push(D.nodes[ns[0]].slice(0,2));seg.push(0);ids.push(ns[0]);
- for(let i=0;i+1<ns.length;i++){let w=way(ns[i],ns[i+1]);if(!w){bad=true;w=[ns[i],ns[i+1]]}w.slice(1).forEach(n=>{line.push(D.nodes[n].slice(0,2));seg.push(i);ids.push(n)})}return{line,seg,bad,ids}}
+ for(let i=0;i+1<ns.length;i++){let w=way(ns[i],ns[i+1]);if(!w){bad=true;w=[ns[i],ns[i+1]]}w.slice(1).forEach(n=>{line.push(D.nodes[n].slice(0,2));seg.push(i);ids.push(n)})}return{line,seg,bad,ids,ns}}
 function len(l){let s=0;for(let i=1;i<l.length;i++)s+=Math.hypot(l[i][0]-l[i-1][0],l[i][1]-l[i-1][1]);return s}
 function text(rs){return rs.map(r=>r.name+(r.roads?" road: ":" straight: ")+r.pts.map(p=>[Math.round(p[0]),Math.round(p[1]),...p.slice(2)].join(",")).join(" ")).join("\n")}
 // ---- names (route_names.py): the street of every piece of road, the game's district where there is none
@@ -57,20 +71,80 @@ const color=i=>"hsl("+i*67%360+" 90% 65%)";
 // two decimals, a half goes to the even digit as in Python (nodes lie on 1/8 m), so the files are the same byte for byte
 const cm=v=>{const t=v*100,r=Math.round(t);return((Math.abs(t%1)===.5?2*Math.round(t/2):r)/100).toFixed(2)};
 // the finished line with heights, as bench_route.py writes it; a straight point without a height takes that of the nearest road node
-function xyz(r){const l=r.roads?[]:r.pts.map(p=>[p[0],p[1],p[2]??D.nodes[nearest(p[0],p[1])][2]]);
+function resolved(r){const l=r.roads?[]:r.pts.map(p=>[p[0],p[1],p[2]??D.nodes[nearest(p[0],p[1])][2]]);
  if(r.roads&&r.pts.length){const ns=r.pts.map(p=>nearest(...p));l.push(D.nodes[ns[0]]);for(let i=0;i+1<ns.length;i++){const w=way(ns[i],ns[i+1]);if(!w)throw Error("No road between points "+(i+1)+" and "+(i+2)+" of "+r.name);w.slice(1).forEach(n=>l.push(D.nodes[n]))}}
- return l.map(p=>p.slice(0,3).map(cm).join(" ")+"\n").join("")}
+ return l.map(p=>p.slice(0,3))}
+function xyz(r){return resolved(r).map(p=>p.map(cm).join(" ")+"\n").join("")}
+function validate(routes, builds, warnings=[]) {
+ const errors=[], names=new Set();
+ if(!routes.length) errors.push("Add a route first.");
+ routes.forEach((r,i)=>{
+  const label=r.name || "Route "+(i+1);
+  if(!/^\w+$/.test(r.name)) errors.push(label+" has an invalid name.");
+  if(names.has(r.name)) errors.push(label+" needs a unique name.");
+  names.add(r.name);
+  if(r.pts.length<2){errors.push(label+" needs at least two points.");return}
+  const b=builds?.[i]??build(r);
+  if(b.bad) errors.push(label+" has disconnected roads.");
+  const ns=b.ns;
+  if(ns&&b.ids.length<2)errors.push(label+" needs at least two road nodes.");
+  else if(ns&&ns.some((n,j)=>j>0&&n===ns[j-1]))
+   warnings.push(label+" has points sharing a road node. Both waypoints will be saved.");
+  for(let j=1;j<r.pts.length;j++){
+   const a=r.pts[j-1],p=r.pts[j];
+   if(a[0]===p[0]&&a[1]===p[1]&&(!ns||ns[j]===ns[j-1])){
+    errors.push(label+" points "+j+" and "+(j+1)+" overlap.");break
+   }
+  }
+ });
+ return errors;
+}
+function jsonText(routes){
+ const errors=validate(routes);
+ if(errors.length)throw Error(errors[0]);
+ return JSON.stringify({version:1,routes:routes.map(r=>{
+  const path=resolved(r);
+  return {name:r.name,mode:r.roads?"road":"straight",waypoints:r.pts,path,distance:len(path)};
+ })},null,2)+"\n";
+}
+function parseJSON(t){
+ const doc=JSON.parse(t);
+ if(doc?.version!==1||!Array.isArray(doc.routes))throw Error("Expected a version 1 routes file.");
+ const points=(a,min)=>Array.isArray(a)&&a.length>=2&&a.every(p=>
+  Array.isArray(p)&&p.length>=min&&p.length<=3&&p.every(Number.isFinite));
+ const routes=doc.routes.map((r,i)=>{
+  if(typeof r?.name!=="string"||!["road","straight"].includes(r.mode)||
+     !points(r.waypoints,2)||!points(r.path,3)||!Number.isFinite(r.distance))
+   throw Error("Invalid route "+(i+1)+" in JSON.");
+  return {name:r.name,roads:r.mode==="road",pts:r.waypoints};
+ });
+ const errors=validate(routes);
+ if(errors.length)throw Error(errors[0]);
+ routes.forEach((r,i)=>{
+  const path=resolved(r), saved=doc.routes[i];
+  if(JSON.stringify(path)!==JSON.stringify(saved.path)||Math.abs(len(path)-saved.distance)>0.001)
+   throw Error(r.name+" path or distance differs from this map. Check the source file.");
+ });
+ return routes;
+}
+function duplicate(r,routes){
+ let name=r.name+"_copy",n=1;
+ while(routes.some(o=>o.name===name))name=r.name+"_copy_"+ ++n;
+ let i=routes.length;
+ while(i<routes.length+360&&routes.some(o=>o.color===color(i)))i++;
+ return {name,auto:false,roads:r.roads,pts:r.pts.map(p=>p.slice()),color:color(i)};
+}
 // the text above, or a file with "x y z" per line (= one straight route called name); throws on anything else
-function parse(t,name){const ls=t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean),num=(l,re)=>{const p=l.split(re).map(Number);if(p.length<2||p.length>3||!p.every(Number.isFinite))throw Error("Not understood: "+l);return p};
+function parse(t,name){if(t.trimStart().startsWith("{"))return parseJSON(t);const ls=t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean),num=(l,re)=>{const p=l.split(re).map(Number);if(p.length<2||p.length>3||!p.every(Number.isFinite))throw Error("Not understood: "+l);return p};
  if(!ls.length)throw Error("No routes in it");
  if(!ls[0].includes(":"))return[{name:name.replace(/\W+/g,"_"),roads:false,pts:ls.map(l=>num(l,/\s+/))}];
  return ls.map(l=>{const m=/^(\w+) (road|straight):(.*)$/.exec(l);if(!m)throw Error("Not understood: "+l);return{name:m[1],roads:m[2]==="road",pts:m[3].trim()?m[3].trim().split(/\s+/).map(p=>num(p,",")):[]}})}
-if(typeof module!=="undefined")module.exports={D,build,text,len,xyz,parse,autoName,rename};
+if(typeof module!=="undefined")module.exports={D,build,text,len,xyz,parse,validate,jsonText,duplicate,autoName,rename};
 if(typeof document!=="undefined"){
 const $=i=>document.getElementById(i),c=$("c"),g=c.getContext("2d"),orig=JSON.stringify(D.routes),KEY=(D.tool?"route-creator-":"bench-routes-")+[...orig].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7); // other routes, other key: old corrections kept by the browser must not hide a new proposal
 
 let R=JSON.parse(orig);try{const s=localStorage.getItem(KEY);if(s)R=JSON.parse(s)}catch(e){}
-let sel=0,B=[],undo=[],z=.3,ox=0,oy=0,drag=null;const map=new Image();
+let point=0,sel=0,B=[],undo=[],z=.3,ox=0,oy=0,drag=null;const map=new Image();
 // The map: one picture (D.tiles 0), or tiles/<level>/<column>_<row>.webp of 512 px, each level half as sharp as the one before (route_editor.py --site).
 // Only what is on screen is loaded, at the level that fits the zoom (and the whole coarsest level after the first view); until a tile is there the coarser ones show through.
 const tiles=new Map();let wait=0;
@@ -85,7 +159,44 @@ function fit(pts,pad){const x=pts.map(p=>p[0]),y=pts.map(p=>p[1]),a=Math.min(...
  z=Math.min(c.width/((b-a+pad)/D.mpp),c.height/((e-d+pad)/D.mpp),3);ox=c.width/2-((a+b)/2-D.x0)/D.mpp*z;oy=c.height/2-(D.y0-(d+e)/2)/D.mpp*z}
 function changed(save){B=R.map(build);rename(R,B);sel=Math.min(sel,R.length-1);if(save)try{localStorage.setItem(KEY,JSON.stringify(R))}catch(e){}side();draw()}
 function mark(){undo.push(JSON.stringify(R));if(undo.length>100)undo.shift()}
-function side(){const L=$("list");L.textContent="";R.forEach((r,i)=>{const b=document.createElement("button");b.className="r";b.setAttribute("aria-pressed",i===sel);
+function pointTools(){
+ const pts=R[sel]?.pts??[];
+ $("pointTools").hidden=!pts.length;
+ const warnings=[];
+ $("issues").textContent=validate(R,B,warnings).concat(warnings).join("\n");
+ if(!pts.length){point=0;return;}
+ point=Math.min(point,pts.length-1);
+ const p=pts[point];
+ $("point").replaceChildren(...pts.map((_,i)=>new Option((i+1)+" of "+pts.length,i)));
+ $("point").value=point;
+ $("height").value=p[2]??"";
+ const nearby=[];
+ D.nodes.forEach(([x,y,z],i)=>{
+  const d2=(x-p[0])**2+(y-p[1])**2;
+  if(d2<=3600)nearby.push({i,z,d:Math.sqrt(d2)});
+ });
+ nearby.sort((a,b)=>a.d-b.d);
+ const levels=[];
+ for(const n of nearby)if(!levels.some(l=>Math.abs(l.z-n.z)<1))levels.push(n);
+ $("level").replaceChildren(...levels.map(n=>new Option("Z "+n.z+" · "+Math.round(n.d)+" m away",n.i)));
+ $("applyLevel").disabled=!levels.length;
+}
+function place(x,y,h){
+ const p=h===undefined?[x,y]:[x,y,h];
+ return $("snap").checked?D.nodes[nearest(...p)].slice(0,3):p;
+}
+$("point").onchange=e=>{point=Number(e.target.value);pointTools();draw()};
+$("height").onchange=e=>{
+ const input=e.target;
+ if(!input.validity.valid)return;
+ mark();
+ const p=R[sel].pts[point];p.length=2;
+ if(input.value!=="")p.push(input.valueAsNumber);
+ changed(true);
+};
+$("applyLevel").onclick=()=>{mark();R[sel].pts[point]=D.nodes[Number($("level").value)].slice(0,3);changed(true)};
+$("duplicate").onclick=()=>{if(R[sel]){mark();R.push(duplicate(R[sel],R));sel=R.length-1;changed(true)}};
+function side(){pointTools();const L=$("list");L.textContent="";R.forEach((r,i)=>{const b=document.createElement("button");b.className="r";b.setAttribute("aria-pressed",i===sel);
  const d=document.createElement("i");d.style.background=r.color;const m=len(B[i].line),s=document.createElement("span");s.textContent=B[i].bad?"no road!":Math.round(m)+" m, "+Math.round(m/D.speed)+" s"+(r.proposed?", proposal":"");
  b.append(d,show(r.name),s);b.onclick=()=>{sel=i;if(B[i].line.length)fit(B[i].line,200);side();draw()};L.append(b)});
  $("roads").checked=!!R[sel]?.roads;$("auto").checked=!!R[sel]?.auto;$("out").value=text(R);hints(...over)}
@@ -94,7 +205,7 @@ function draw(){g.setTransform(1,0,0,1,0,0);g.fillStyle="#101216";g.fillRect(0,0
  R.map((r,i)=>i).sort((a,b)=>(a===sel)-(b===sel)).forEach(i=>{const l=B[i].line,on=i===sel;if(!l.length)return;
   for(const[w,col]of[[on?10:6,"#000"],[on?6:3,R[i].color]]){g.beginPath();l.forEach((p,k)=>k?g.lineTo(sx(p[0]),sy(p[1])):g.moveTo(sx(p[0]),sy(p[1])));g.strokeStyle=col;g.lineWidth=w;g.lineJoin="round";g.stroke()}
   const m=l[l.length>>1];g.font="bold 15px sans-serif";g.lineWidth=4;g.strokeStyle="#000";g.fillStyle=R[i].color;g.strokeText(show(R[i].name),sx(m[0])+12,sy(m[1])-12);g.fillText(show(R[i].name),sx(m[0])+12,sy(m[1])-12)});
- if(R[sel])R[sel].pts.forEach((p,i,a)=>{g.beginPath();g.arc(sx(p[0]),sy(p[1]),11,0,7);g.fillStyle=i===0?"#00a000":i===a.length-1?"#d00000":"#20242c";g.fill();g.lineWidth=2;g.strokeStyle="#fff";g.stroke();
+ if(R[sel])R[sel].pts.forEach((p,i,a)=>{g.beginPath();g.arc(sx(p[0]),sy(p[1]),11,0,7);g.fillStyle=i===0?"#00a000":i===a.length-1?"#d00000":"#20242c";g.fill();g.lineWidth=2;g.strokeStyle=i===point?"#ffce57":"#fff";g.lineWidth=i===point?4:2;g.stroke();
   g.fillStyle="#fff";g.font="bold 12px sans-serif";g.textAlign="center";g.fillText(i+1,sx(p[0]),sy(p[1])+4);g.textAlign="left"})}
 const at=e=>{const b=c.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]};
 const hitP=(a,b)=>R[sel]?R[sel].pts.findIndex(p=>Math.hypot(sx(p[0])-a,sy(p[1])-b)<13):-1;
@@ -109,29 +220,30 @@ function hints(a,b){const p=a===undefined?-1:hitP(a,b),own=p<0&&a!==undefined&&R
  const w={add:[own?"Insert point":other?"Select route":"Add point",p<0&&(other||!!R[sel])],move:[p>=0?"Move point":"Move map",true],del:["Delete point",p>=0],zoom:["Zoom",true],undo:["Undo",undo.length>0]};
  HINTS.forEach(h=>{const[t,on]=w[h.id];if(h.t.textContent!==t)h.t.textContent=t;h.s.className=on?"":"off"})}
 let over=[];c.addEventListener("pointermove",e=>{over=at(e);if(!drag)hints(...over)});c.onpointerleave=()=>{over=[];if(!drag)hints()};
-addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==="z"&&e.target!==$("out")){e.preventDefault();if(!drag)$("undo").click()}});
-c.onpointerdown=e=>{if(e.button)return;const[a,b]=at(e);c.setPointerCapture(e.pointerId);const p=hitP(a,b);drag={a,b,p,ox,oy,moved:false};if(p>=0)mark()};
+addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==="z"&&e.target!==$("out")&&e.target!==$("height")){e.preventDefault();if(!drag)$("undo").click()}});
+c.onpointerdown=e=>{if(e.button)return;const[a,b]=at(e);c.setPointerCapture(e.pointerId);const p=hitP(a,b);drag={a,b,p,ox,oy,height:R[sel]?.pts[p]?.[2],moved:false};if(p>=0)mark()};
 c.onpointermove=e=>{const[a,b]=at(e);if(!drag)return;if(!drag.moved&&Math.hypot(a-drag.a,b-drag.b)<4)return;drag.moved=true;
- if(drag.p>=0){R[sel].pts[drag.p]=[wx(a),wy(b)];B[sel]=build(R[sel]);draw()}else{ox=drag.ox+a-drag.a;oy=drag.oy+b-drag.b;draw()}};
-c.onpointerup=e=>{const d=drag;drag=null;if(!d)return;if(d.p>=0){if(d.moved)changed(true);else undo.pop();return}if(d.moved)return;const[a,b]=at(e);
+ if(drag.p>=0){R[sel].pts[drag.p]=place(wx(a),wy(b),drag.height);B[sel]=build(R[sel]);draw()}else{ox=drag.ox+a-drag.a;oy=drag.oy+b-drag.b;draw()}};
+c.onpointerup=e=>{const d=drag;drag=null;if(!d)return;if(d.p>=0){point=d.p;if(d.moved)changed(true);else{undo.pop();pointTools();draw()}return}if(d.moved)return;const[a,b]=at(e);
  let k=R[sel]?hitL(sel,a,b):-1;if(k<0&&R[sel]?.pts.length!==0){const o=R.findIndex((r,i)=>i!==sel&&hitL(i,a,b)>=0);if(o>=0){sel=o;side();draw();return}}
- if(!R[sel])return;mark();const p=[wx(a),wy(b)];if(k>=0)R[sel].pts.splice(k+1,0,p);else R[sel].pts.push(p);changed(true)};
+ if(!R[sel])return;mark();const p=place(wx(a),wy(b));point=k>=0?k+1:R[sel].pts.length;if(k>=0)R[sel].pts.splice(k+1,0,p);else R[sel].pts.push(p);changed(true)};
 c.oncontextmenu=e=>{e.preventDefault();const p=hitP(...at(e));if(p>=0){mark();R[sel].pts.splice(p,1);changed(true)}};
 c.addEventListener("wheel",e=>{e.preventDefault();const[a,b]=at(e),f=Math.exp(-e.deltaY*.0015),n=Math.max(.08,Math.min(6,z*f));ox=a-(a-ox)*n/z;oy=b-(b-oy)*n/z;z=n;draw()},{passive:false});
 $("new").onclick=()=>{mark();R.push({name:"New_route",auto:true,color:color(R.length),roads:true,pts:[]});sel=R.length-1;changed(true)};
 $("ren").onclick=()=>{if(!R[sel])return;const n=id(prompt("New name",show(R[sel].name))||"");if(n){mark();R[sel].name=n;R[sel].auto=false;changed(true)}};
 $("del").onclick=()=>{if(R[sel]&&confirm("Delete "+show(R[sel].name)+"?")){mark();R.splice(sel,1);sel=0;changed(true)}};
-$("rev").onclick=()=>{if(R[sel]){mark();R[sel].pts.reverse();changed(true)}};
+$("rev").onclick=()=>{if(R[sel]){mark();point=Math.max(0,R[sel].pts.length-1-point);R[sel].pts.reverse();changed(true)}};
 $("undo").onclick=()=>{if(undo.length){R=JSON.parse(undo.pop());changed(true)}};
 $("reset").onclick=()=>{if(confirm("Put all routes back as they were when this page was made?")){mark();R=JSON.parse(orig);changed(true)}};
 $("roads").onchange=e=>{if(R[sel]){mark();R[sel].roads=e.target.checked;changed(true)}};$("auto").onchange=e=>{if(R[sel]){mark();R[sel].auto=e.target.checked;changed(true)}};$("net").onchange=draw;
 $("copy").onclick=async()=>{const t=$("out");try{await navigator.clipboard.writeText(t.value)}catch(e){t.select();document.execCommand("copy")}$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy",1500)};
 const say=t=>$("msg").textContent=t;
 function add(rs){mark();rs.forEach(r=>{const i=R.findIndex(o=>o.name===r.name);if(i<0)R.push({...r,color:color(R.length)});else R[i]={...r,color:R[i].color}});sel=R.findIndex(r=>r.name===rs[0].name);changed(true);if(B[sel].line.length){fit(B[sel].line,200);draw()}say("Loaded "+rs.length+(rs.length===1?" route":" routes"))}
-function save(name,t){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:"text/plain"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);say("Saved "+name+" to your downloads")}
+function save(name,t){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:name.endsWith(".json")?"application/json":"text/plain"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);say("Saved "+name+" to your downloads")}
 $("load").onclick=()=>{try{const rs=parse($("out").value,"route");mark();R=rs.map((r,i)=>{const o=R.find(o=>o.name===r.name);return{...r,auto:o?.auto,color:o?.color||color(i)}});changed(true);say("Text loaded")}catch(e){say(e.message)}};
 $("open").onclick=()=>$("file").click();
-$("file").onchange=async e=>{const fs=[...e.target.files];try{const rs=[];for(const f of fs)rs.push(...parse(await f.text(),f.name.replace(/\.[^.]*$/,"")));if(rs.length)add(rs)}catch(x){say(x.message)}e.target.value=""};
+$("file").onchange=async e=>{const fs=[...e.target.files];try{const rs=[];for(const f of fs)rs.push(...parse(await f.text(),f.name.replace(/\.[^.]*$/,"")));if(new Set(rs.map(r=>r.name)).size!==rs.length)throw Error("Files contain duplicate route names.");if(rs.length)add(rs)}catch(x){say(x.message)}e.target.value=""};
+$("savejson").onclick=()=>{try{save("routes.json",jsonText(R))}catch(e){say(e.message)}};
 $("savetxt").onclick=()=>save("routes.txt",text(R)+"\n");
 $("savexyz").onclick=()=>{try{if(!R[sel]?.pts.length)throw Error("Pick a route with points first");save(R[sel].name+".txt",xyz(R[sel]))}catch(e){say(e.message)}};
 if(D.tool){$("credit").hidden=false;document.title=$("title").textContent="San Andreas route creator";$("hint").textContent="All routes as text (edit it and press Load, or copy it):"}
